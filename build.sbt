@@ -1,0 +1,27 @@
+import Dependencies.*
+
+lazy val commonSettings = Seq(
+  organization := "io.github.kots-projects.web",
+  publishTo := Some(Registry.publishing("kots-web")),
+  credentials ++= Registry.credentials,
+  version := "0.1.0-SNAPSHOT",
+  scalaVersion := scala213,
+  crossScalaVersions := Seq(scala213, scala3),
+  libraryDependencies ++= Seq(catsEffect, munit, munitCatsEffect),
+  Compile / compile / scalacOptions ++= ScalacOptions.forVersion(scalaVersion.value),
+  Test / publishArtifact := false,
+  coverageEnabled := true,
+  coverageMinimumStmtTotal := 85,
+  coverageFailOnMinimum := true,
+)
+
+lazy val root = (project in file("."))
+  .settings(commonSettings)
+  .settings(name := "kots-web", publish / skip := true)
+  .aggregate(core)
+
+lazy val core = project
+  .in(file("modules/core"))
+  .settings(commonSettings)
+  .settings(name := "kots-web-core")
+  .settings(libraryDependencies ++= Seq(http4sDsl, catsEffectTestkit))

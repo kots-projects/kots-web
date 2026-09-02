@@ -1,0 +1,7 @@
+= kots-web
+
+Web helpers on http4s and Cats Effect: static routes behind a path guard, security headers, and a server-sent events hub with a bounded buffer and a heartbeat.
+
+Modules: `core`.
+
+License: LGPL-3.0-or-later
