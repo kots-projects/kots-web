@@ -26,10 +26,10 @@ final class ProofChallenge private (
   /** The answer a nonce gives: the text that is hashed and sent back. */
   def answer(nonce: String): String = ProofChallenge.answer(text, nonce)
 
-  def input(nonce: String): Array[Byte] = answer(nonce).getBytes(UTF_8)
+  private[web] def input(nonce: String): Array[Byte] = answer(nonce).getBytes(UTF_8)
 
   /** Whether the digest of an answer has the zero bits of the difficulty. */
-  def meets(digest: Array[Byte]): Boolean = ProofChallenge.zeroBits(digest) >= difficulty.bits
+  private[web] def meets(digest: Array[Byte]): Boolean = ProofChallenge.zeroBits(digest) >= difficulty.bits
 }
 
 object ProofChallenge {
@@ -51,10 +51,10 @@ object ProofChallenge {
     }
 
   /** The nonce at a place of the search order: the place in base 36. */
-  def nonce(place: Long): String = java.lang.Long.toString(place, 36)
+  private[web] def nonce(place: Long): String = java.lang.Long.toString(place, 36)
 
   /** Leading zero bits of the bytes. */
-  def zeroBits(bytes: Array[Byte]): Int = {
+  private[web] def zeroBits(bytes: Array[Byte]): Int = {
     val firstSet = bytes.indexWhere(_ != 0)
     if (firstSet < 0) bytes.length * 8 else firstSet * 8 + Integer.numberOfLeadingZeros(bytes(firstSet) & 0xff) - 24
   }
