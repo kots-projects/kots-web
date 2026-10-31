@@ -1,6 +1,7 @@
 package kots.web
 
 import cats.effect.IO
+import cats.syntax.all._
 import cats.effect.unsafe.implicits.global
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
@@ -12,7 +13,7 @@ import scala.concurrent.duration._
 
 class ProofOfWorkPropertySuite extends ScalaCheckSuite {
 
-  private final class Case(key: Array[Byte], val scope: String, val id: UUID, val now: Instant, life: FiniteDuration, val bits: Int) {
+  private final class Case(val key: Array[Byte], val scope: String, val id: UUID, val now: Instant, life: FiniteDuration, val bits: Int) {
     val proofs: ProofOfWork = ProofOfWork.of(key).toOption.get
     val challenge: String = proofs.challenge(scope, id, now, life, Difficulty.parse(bits).toOption.get)
     val expiresAt: Instant = Instant.ofEpochSecond(now.plusMillis(life.toMillis).getEpochSecond)
@@ -59,6 +60,48 @@ class ProofOfWorkPropertySuite extends ScalaCheckSuite {
     forAll(cases, Gen.choose(1, 64)) { (c, stride) =>
       val challenge = ProofChallenge.parse(c.challenge).toOption.get
       Iterator.iterate(0L)(_ + stride).flatMap(ProofOfWork.search(challenge, _, stride)).next() == ProofOfWork.solve(c.challenge)
+    }
+  }
+
+  private def signed(c: Case, payload: String): String = {
+    val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+    mac.init(new javax.crypto.spec.SecretKeySpec(c.key, "HmacSHA256"))
+    java.util.Base64.getUrlEncoder.withoutPadding.encodeToString(mac.doFinal(s"${c.scope}.$payload".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+  }
+
+  private val outOfRange: Gen[String] =
+    Gen.oneOf(Gen.const(Long.MaxValue), Gen.const(Long.MinValue), Gen.choose(31556889864403200L, Long.MaxValue), Gen.choose(Long.MinValue, -31557014167219201L)).map(_.toString)
+
+  private val unreadable: Gen[String] = Gen.oneOf(Gen.const(""), Gen.const("9" * 30), Gen.const("1e9"), Gen.alphaStr.map(_ + "x"))
+
+  property("any text is refused with a reason, never raised") {
+    forAll(cases, Gen.oneOf(org.scalacheck.Arbitrary.arbitrary[String], Gen.asciiPrintableStr)) { (c, text) =>
+      scala.util.Try(c.proofs.verify(c.scope, text, c.now)).toOption.flatMap(_.left.toOption).exists(_.code.nonEmpty)
+    }
+  }
+
+  property("an expiry out of range is refused, signed or not, never raised") {
+    forAll(cases, outOfRange) { (c, expiry) =>
+      val payload = s"${c.id}.$expiry.${c.bits}"
+      scala.util.Try(c.proofs.verify(c.scope, s"$payload.${signed(c, payload)}:0", c.now)).toOption == Some(Left(ProofRefusal.Malformed)) &&
+      scala.util.Try(c.proofs.verify(c.scope, s"$payload.${signed(c, "other")}:0", c.now)).toOption == Some(Left(ProofRefusal.Forged))
+    }
+  }
+
+  property("an expiry that is no number is refused as malformed, signed or not") {
+    forAll(cases, unreadable) { (c, expiry) =>
+      val payload = s"${c.id}.$expiry.${c.bits}"
+      List(signed(c, payload), signed(c, "other")).map(signature => scala.util.Try(c.proofs.verify(c.scope, s"$payload.$signature:0", c.now)).toOption) ==
+        List(Some(Left(ProofRefusal.Malformed)), Some(Left(ProofRefusal.Malformed)))
+    }
+  }
+
+  property("a signed expiry before now is refused as expired, and a check of it spends nothing") {
+    forAll(cases, Gen.choose(-31557014167219200L, 0L)) { (c, expiry) =>
+      val payload = s"${c.id}.$expiry.${c.bits}"
+      val answer = s"$payload.${signed(c, payload)}:0"
+      SpentProofs.inMemory[IO].flatMap(spent => c.proofs.check(spent, c.scope, answer, c.now).product(spent.size)).attempt.unsafeRunSync() ==
+        Right((Left(ProofRefusal.Expired), 0))
     }
   }
 

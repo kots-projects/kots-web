@@ -11,6 +11,7 @@ import java.util.{Base64, UUID}
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import scala.concurrent.duration.FiniteDuration
+import scala.util.Try
 
 /** Why a proof-of-work answer was refused. */
 sealed abstract class ProofRefusal(val code: String) extends Product with Serializable
@@ -64,9 +65,9 @@ final class ProofOfWork private (key: Array[Byte]) {
   def verify(scope: String, answer: String, now: Instant): Either[ProofRefusal, Solved] =
     for {
       read <- ProofChallenge.read(answer).toRight(ProofRefusal.Malformed)
-      expiresAt = Instant.ofEpochSecond(read.challenge.expiry)
       signed = signature(scope, read.challenge.payload)
       _ <- Either.cond(MessageDigest.isEqual(read.challenge.carried.getBytes(UTF_8), signed.getBytes(UTF_8)), (), ProofRefusal.Forged)
+      expiresAt <- Try(Instant.ofEpochSecond(read.challenge.expiry)).toEither.leftMap(_ => ProofRefusal.Malformed)
       _ <- Either.cond(expiresAt.isAfter(now), (), ProofRefusal.Expired)
       _ <- Either.cond(read.challenge.meets(ProofOfWork.sha256(read.challenge.input(read.nonce))), (), ProofRefusal.Weak)
     } yield Solved(read.challenge.id, expiresAt)
