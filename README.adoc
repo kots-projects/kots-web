@@ -2,7 +2,7 @@
 
 Web helpers on http4s and Cats Effect: static routes behind a path guard, security headers, a server-sent events hub with a bounded buffer and a heartbeat, and a proof-of-work guard: `ProofOfWork.of(key)` signs a challenge per scope with a lifetime and a `Difficulty` (1 to 32 bits); `verify` refuses an answer that is malformed, forged, expired or weak, and `check` spends it once through a `SpentProofs[F]` port (`SpentProofs.inMemory`, or a store of the caller). Hashes come from the JDK: HMAC-SHA256 for the signature, SHA-256 for the work.
 
-`core` is also built for the browser. `ProofChallenge.parse` reads a challenge once on both platforms; the format, the zero-bit count and the search order are shared. On the JVM `ProofOfWork.search` tries a bounded range of nonces and `solve` chains such ranges. In the browser `ProofSolver.solve(challenge)` is asynchronous: it asks the platform's own crypto for each digest in bounded steps, so the page stays responsive, and fails with `DigestUnavailable` where there is none; browsers offer it on secure origins only.
+`core` is also built for the browser. `ProofChallenge.parse` reads a challenge once on both platforms; the format, the zero-bit count and the search order are shared. On the JVM `ProofOfWork.search` tries a bounded range of nonces and `solve` chains such ranges; `solve` takes the challenge as text and raises `IllegalArgumentException` on a malformed one. In the browser `ProofSolver.solve(challenge)` is asynchronous: it asks the platform's own crypto for each digest in bounded steps, so the page stays responsive, and fails with `DigestUnavailable` where there is none; browsers offer it on secure origins only.
 
 Modules: `core`.
 
