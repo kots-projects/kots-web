@@ -67,6 +67,29 @@ class ProofOfWorkSuite extends CatsEffectSuite {
     } yield assertEquals((first, second), (Right(Solved(id, now.plusSeconds(300))), Left(ProofRefusal.Spent)))
   }
 
+  ProofVectors.All.foreach { known =>
+    test(s"the known challenge of ${known.bits} bits is the one signed here, and its known nonce is found and solved") {
+      val signed = proofs.challenge(ProofVectors.Scope, id, now, 5.minutes, Difficulty.parse(known.bits).toOption.get)
+      SpentProofs.inMemory[IO].flatMap(proofs.check(_, ProofVectors.Scope, s"${known.challenge}:${known.nonce}", now)).map { checked =>
+        assertEquals(signed, known.challenge)
+        assertEquals(ProofOfWork.solve(known.challenge), known.nonce)
+        assertEquals(checked, Right(Solved(id, now.plusSeconds(300))): Either[ProofRefusal, Solved])
+      }
+    }
+  }
+
+  test("a range before the known nonce finds none, and its place finds it") {
+    val known = ProofVectors.All.last
+    val challenge = ProofChallenge.parse(known.challenge).fold(fail(_), identity)
+    assertEquals(ProofOfWork.search(challenge, 0L, known.place.toInt), None)
+    assertEquals(ProofOfWork.search(challenge, known.place, 1), Some(known.nonce))
+  }
+
+  test("a malformed challenge is refused, never searched") {
+    val shapes = List("", "a.b.c", s"$id.1.33.sig", s"$id.1.x.sig")
+    assertEquals(shapes.map(shape => scala.util.Try(ProofOfWork.solve(shape)).failed.toOption.map(_.getClass.getSimpleName)), shapes.as(Option("IllegalArgumentException")))
+  }
+
   test("one challenge id spent in one scope stays open in another") {
     val other = proofs.challenge("tenant-b", id, now, 5.minutes, eight)
     for {

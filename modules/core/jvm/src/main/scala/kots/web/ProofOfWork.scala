@@ -11,15 +11,6 @@ import java.util.{Base64, UUID}
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import scala.concurrent.duration.FiniteDuration
-import scala.util.Try
-
-/** Leading zero bits a proof-of-work answer needs, 1 to 32. */
-final class Difficulty private (val bits: Int) extends AnyVal
-
-object Difficulty {
-  def parse(bits: Int): Either[String, Difficulty] =
-    if (bits >= 1 && bits <= 32) Right(new Difficulty(bits)) else Left(s"difficulty outside 1 to 32 bits: $bits")
-}
 
 /** Why a proof-of-work answer was refused. */
 sealed abstract class ProofRefusal(val code: String) extends Product with Serializable
@@ -65,18 +56,20 @@ final class ProofOfWork private (key: Array[Byte]) {
 
   /** A challenge for the scope, open for the lifetime from now. */
   def challenge(scope: String, id: UUID, now: Instant, lifetime: FiniteDuration, difficulty: Difficulty): String = {
-    val payload = s"$id.${now.plusMillis(lifetime.toMillis).getEpochSecond}.${difficulty.bits}"
-    s"$payload.${signature(scope, payload)}"
+    val payload = ProofChallenge.payload(id, now.plusMillis(lifetime.toMillis).getEpochSecond, difficulty)
+    ProofChallenge.signed(payload, signature(scope, payload))
   }
 
   /** Checks an answer `challenge:nonce` of the scope at the given instant. */
   def verify(scope: String, answer: String, now: Instant): Either[ProofRefusal, Solved] =
     for {
-      read <- ProofOfWork.parts(answer).toRight(ProofRefusal.Malformed)
-      _ <- Either.cond(MessageDigest.isEqual(read.carried.getBytes(UTF_8), signature(scope, read.payload).getBytes(UTF_8)), (), ProofRefusal.Forged)
-      _ <- Either.cond(read.expiresAt.isAfter(now), (), ProofRefusal.Expired)
-      _ <- Either.cond(ProofOfWork.zeroBits(ProofOfWork.digest(read.challenge, read.nonce)) >= read.bits, (), ProofRefusal.Weak)
-    } yield Solved(read.id, read.expiresAt)
+      read <- ProofChallenge.read(answer).toRight(ProofRefusal.Malformed)
+      expiresAt = Instant.ofEpochSecond(read.challenge.expiry)
+      signed = signature(scope, read.challenge.payload)
+      _ <- Either.cond(MessageDigest.isEqual(read.challenge.carried.getBytes(UTF_8), signed.getBytes(UTF_8)), (), ProofRefusal.Forged)
+      _ <- Either.cond(expiresAt.isAfter(now), (), ProofRefusal.Expired)
+      _ <- Either.cond(read.challenge.meets(ProofOfWork.sha256(read.challenge.input(read.nonce))), (), ProofRefusal.Weak)
+    } yield Solved(read.challenge.id, expiresAt)
 
   /** Verifies the answer, then spends it; a second use is refused. */
   def check[F[_]: Monad](spent: SpentProofs[F], scope: String, answer: String, now: Instant): F[Either[ProofRefusal, Solved]] =
@@ -93,43 +86,25 @@ object ProofOfWork {
 
   private val Hmac = "HmacSHA256"
 
-  private val Nonce = "^[0-9a-z]{1,32}$".r
-
   def of(key: Array[Byte]): Either[String, ProofOfWork] =
     if (key.isEmpty) Left("proof-of-work key is empty") else Right(new ProofOfWork(key.clone()))
 
-  /** Finds a nonce that answers the challenge; for clients and tests. */
-  def solve(challenge: String): String = {
-    val bits = challenge.split('.').lift(2).flatMap(raw => Try(raw.toInt).toOption).getOrElse(32)
-    Iterator.from(0).map(Integer.toString(_, 36)).find(nonce => zeroBits(digest(challenge, nonce)) >= bits).get
-  }
+  private val Stride = 4096
 
-  private[web] def digest(challenge: String, nonce: String): Array[Byte] =
-    MessageDigest.getInstance("SHA-256").digest(s"$challenge:$nonce".getBytes(UTF_8))
+  /** The first nonce of `count` places from `from` that answers, if any. */
+  def search(challenge: ProofChallenge, from: Long, count: Int): Option[String] =
+    Iterator.range(0, count).map(offset => ProofChallenge.nonce(from + offset)).find(nonce => challenge.meets(sha256(challenge.input(nonce))))
 
-  private[web] def zeroBits(bytes: Array[Byte]): Int = {
-    val firstSet = bytes.indexWhere(_ != 0)
-    if (firstSet < 0) bytes.length * 8 else firstSet * 8 + Integer.numberOfLeadingZeros(bytes(firstSet) & 0xff) - 24
-  }
+  /** Finds a nonce that answers the challenge; a malformed one is an error. */
+  def solve(challenge: String): String =
+    ProofChallenge.parse(challenge).fold(reason => throw new IllegalArgumentException(reason), found)
 
-  private final case class Parts(payload: String, id: UUID, expiresAt: Instant, bits: Int, carried: String, nonce: String) {
-    def challenge: String = s"$payload.$carried"
-  }
+  private def found(challenge: ProofChallenge): String =
+    Iterator.iterate(0L)(_ + Stride).flatMap(search(challenge, _, Stride)).next()
 
-  private def parts(answer: String): Option[Parts] = {
-    val at = answer.lastIndexOf(':')
-    if (at < 0) None
-    else {
-      val (challenge, nonce) = (answer.take(at), answer.drop(at + 1))
-      challenge.split('.') match {
-        case Array(rawId, rawExpiry, rawBits, carried) if Nonce.pattern.matcher(nonce).matches() =>
-          for {
-            id <- Try(UUID.fromString(rawId)).toOption
-            expiry <- Try(rawExpiry.toLong).toOption
-            bits <- Try(rawBits.toInt).toOption.filter(b => b >= 1 && b <= 32)
-          } yield Parts(s"$rawId.$rawExpiry.$rawBits", id, Instant.ofEpochSecond(expiry), bits, carried, nonce)
-        case _ => None
-      }
-    }
-  }
+  private[web] def digest(challenge: String, nonce: String): Array[Byte] = sha256(ProofChallenge.answer(challenge, nonce).getBytes(UTF_8))
+
+  private[web] def zeroBits(bytes: Array[Byte]): Int = ProofChallenge.zeroBits(bytes)
+
+  private def sha256(bytes: Array[Byte]): Array[Byte] = MessageDigest.getInstance("SHA-256").digest(bytes)
 }

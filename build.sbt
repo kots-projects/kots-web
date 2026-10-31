@@ -7,7 +7,6 @@ lazy val commonSettings = Seq(
   version := "0.1.1-SNAPSHOT",
   scalaVersion := scala213,
   crossScalaVersions := Seq(scala213, scala3),
-  libraryDependencies ++= Seq(catsEffect, munit, munitCatsEffect, munitScalacheck),
   Compile / compile / scalacOptions ++= ScalacOptions.forVersion(scalaVersion.value),
   Test / publishArtifact := false,
   coverageEnabled := true,
@@ -18,10 +17,10 @@ lazy val commonSettings = Seq(
 lazy val root = (project in file("."))
   .settings(commonSettings)
   .settings(name := "kots-web", publish / skip := true)
-  .aggregate(core)
+  .aggregate(core.jvm, core.js)
 
-lazy val core = project
-  .in(file("modules/core"))
+lazy val core = crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Full).in(file("modules/core"))
   .settings(commonSettings)
-  .settings(name := "kots-web-core")
-  .settings(libraryDependencies ++= Seq(http4sDsl, catsEffectTestkit))
+  .settings(name := "kots-web-core", libraryDependencies ++= crossCommon.value)
+  .jvmSettings(libraryDependencies ++= Seq(catsEffect, http4sDsl, munitCatsEffect, catsEffectTestkit))
+  .jsSettings(coverageEnabled := scalaVersion.value.startsWith("2."))

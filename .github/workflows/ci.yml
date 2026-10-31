@@ -21,7 +21,7 @@ jobs:
       - uses: sbt/setup-sbt@v1
       - run: sbt -batch "+test"
       - name: Coverage gate
-        run: sbt -batch coverage "++2.13.18" "core/test" coverageReport
+        run: sbt -batch coverage "++2.13.18" coreJVM/test coreJS/test coverageReport
 
   publish:
     needs: [test]

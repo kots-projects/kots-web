@@ -55,6 +55,13 @@ class ProofOfWorkPropertySuite extends ScalaCheckSuite {
     }
   }
 
+  property("ranges searched in turn find the nonce the whole search finds") {
+    forAll(cases, Gen.choose(1, 64)) { (c, stride) =>
+      val challenge = ProofChallenge.parse(c.challenge).toOption.get
+      Iterator.iterate(0L)(_ + stride).flatMap(ProofOfWork.search(challenge, _, stride)).next() == ProofOfWork.solve(c.challenge)
+    }
+  }
+
   property("a zero count matches the leading zero bits of the bytes") {
     forAll(Gen.listOfN(32, Gen.choose(Byte.MinValue, Byte.MaxValue))) { bytes =>
       val bits = bytes.flatMap(b => (7 to 0 by -1).map(i => (b >> i) & 1))
